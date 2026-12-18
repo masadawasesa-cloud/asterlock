@@ -2,9 +2,6 @@ import { DIFFICULTIES, SECTORS } from './config.js';
 import { calculateInfluence, legalActions, resolveRound, resolveSuddenSignal } from './rules.js';
 import { createRng } from './rng.js';
 
-// Orin plays by the same rules and sees only public information: both open
-// hands, the Forecast, and the history. The player's staged choice is
-// deliberately absent from the view, so the read stays honest.
 function actionPotential(action, forecast) {
   let value = 0;
   for (const sector of SECTORS) {
@@ -23,9 +20,11 @@ function predictedPlayerMoves(view, actions, temperature) {
   const recent = view.history.filter((entry) => !entry.sudden).slice(-4);
   const modeCounts = { focus: 0, sweep: 0 };
   for (const entry of recent) modeCounts[entry.player.mode] = (modeCounts[entry.player.mode] ?? 0) + 1;
+
   const scored = actions.map((action) => {
     let score = actionPotential(action, view.forecast);
     if (recent.length) score += (modeCounts[action.mode] / recent.length) * 0.16;
+    // Public-card inference only. The current hidden selection is deliberately not part of `view`.
     return { action, score };
   });
   const max = Math.max(...scored.map((entry) => entry.score));
@@ -57,11 +56,13 @@ export function chooseAIAction(view) {
   const difficulty = DIFFICULTIES[view.difficulty] ?? DIFFICULTIES.standard;
   const aiActions = legalActions(view.opponentHand, view.forecast, { sudden: view.sudden });
   if (!aiActions.length) throw new Error('Orin has no legal card to play.');
+
   const playerActions = legalActions(view.playerHand, view.forecast, { sudden: view.sudden });
   const predictions = predictedPlayerMoves(view, playerActions, difficulty.temperature);
   const ranked = aiActions
     .map((action) => ({ action, value: utilityForAI(action, predictions, view, difficulty.reserve) }))
     .sort((a, b) => b.value - a.value);
+
   const poolSize = Math.max(1, Math.ceil(ranked.length * difficulty.topShare));
   const pool = ranked.slice(0, poolSize);
   const max = pool[0].value;
@@ -69,9 +70,9 @@ export function chooseAIAction(view) {
   const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
   const random = createRng(`${view.seed}:orin:${view.pickSerial}`);
   let roll = random() * total;
-  for (let i = 0; i < pool.length; i += 1) {
-    roll -= weights[i];
-    if (roll <= 0) return pool[i].action;
+  for (let index = 0; index < pool.length; index += 1) {
+    roll -= weights[index];
+    if (roll <= 0) return pool[index].action;
   }
   return pool[0].action;
 }

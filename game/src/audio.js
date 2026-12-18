@@ -1,4 +1,3 @@
-// Synthesised signal tones; no audio files, muted until the player opts in.
 export class SoundRack {
   constructor() {
     this.enabled = false;
@@ -25,8 +24,12 @@ export class SoundRack {
       const preset = {
         tap: [420, 0.045, 'triangle'],
         card: [280, 0.08, 'square'],
+        lock: [540, 0.12, 'triangle'],
+        deny: [145, 0.11, 'square'],
+        score: [820, 0.18, 'sine'],
         sweep: [220, 0.18, 'sawtooth'],
         focus: [650, 0.13, 'triangle'],
+        veil: [185, 0.16, 'triangle'], 
         capture: [880, 0.23, 'sine'],
         impact: [185, 0.2, 'square'],
         win: [740, 0.36, 'triangle'],

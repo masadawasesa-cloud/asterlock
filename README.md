@@ -24,9 +24,11 @@ you choose, the gap you leave can be exploited.
     cannot touch the Veil.
   - **Focus** puts the full value into one sector — including through
     the Veil — and leaves the other two open.
-- Higher influence holds the sector and its Chart. First to **8 Chart**
-  wins; after nine Forecasts the Chart leader wins, territories break a
-  tie, and a dead heat goes to a Sudden Signal on the Beacon.
+- Higher influence holds the sector and its Chart. Standard/Sharp schedule
+  **7 rounds**, Story **9**; 8 Chart no longer ends the duel by itself —
+  only an uncatchable Chart lead clinches early. At the round limit the
+  Chart leader wins, sector count breaks a tie, and a dead heat goes to a
+  Sudden Signal on the Beacon worth 3 Chart.
 - Orin plays by the same rules from public information only, with three
   difficulties (Story, Standard, Sharp) and a readable habit tell.
 

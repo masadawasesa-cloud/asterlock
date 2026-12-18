@@ -1,7 +1,6 @@
 import { SUITS } from './config.js';
 import { shuffle } from './rng.js';
 
-// One shared design, two copies: 4 glyph suits x ranks 1-6 = 24 cards each.
 export function createDeck(random) {
   const cards = [];
   for (const suit of SUITS) {
@@ -13,7 +12,8 @@ export function createDeck(random) {
 }
 
 export function drawCards(deck, count) {
-  return deck.splice(0, count);
+  const hand = deck.splice(0, count);
+  return hand;
 }
 
 export function removeCard(hand, cardId) {

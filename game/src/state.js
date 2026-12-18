@@ -1,4 +1,4 @@
-import { DIFFICULTIES, FORECASTS, NORMAL_ROUNDS, SECTORS, START_HAND_SIZE, TARGET_CHART } from './config.js';
+import { DIFFICULTIES, FORECASTS, MAX_CHARTS_PER_PLAYER_PER_ROUND, SECTORS, START_HAND_SIZE, roundLimitFor } from './config.js';
 import { createDeck, drawCards, removeCard } from './cards.js';
 import { createRng, shuffle } from './rng.js';
 import { resolveRound, resolveSuddenSignal } from './rules.js';
@@ -9,7 +9,9 @@ function makeForecastDeck(seed) {
 }
 
 function drawOne(state, side) {
-  if (state.drawPiles[side].length > 0) state.hands[side].push(state.drawPiles[side].shift());
+  if (state.drawPiles[side].length > 0) {
+    state.hands[side].push(state.drawPiles[side].shift());
+  }
 }
 
 function drawIfPossible(state) {
@@ -18,11 +20,12 @@ function drawIfPossible(state) {
 }
 
 function setFreshChoice(state) {
-  const firstOpen = SECTORS.find((sector) => sector.id !== state.forecast.veil)?.id ?? 'east';
+  const forecast = state.forecast;
+  const firstOpen = SECTORS.find((sector) => sector.id !== forecast.veil)?.id ?? 'east';
   state.choice = {
     cardId: null,
     mode: 'focus',
-    focusSector: state.forecast.beacon,
+    focusSector: forecast.beacon,
     heavySector: firstOpen,
   };
 }
@@ -33,24 +36,20 @@ function finish(state, winner, reason) {
   state.finishReason = reason;
 }
 
-// True when the match ends here: target reached, or nine Forecasts played
-// and Chart (then territories) separates the cartographers; else Sudden.
 function decideNormalEnd(state) {
-  const p = state.scores.player;
-  const o = state.scores.opponent;
-  const pReached = p >= TARGET_CHART;
-  const oReached = o >= TARGET_CHART;
-  if (pReached !== oReached) {
-    finish(state, pReached ? 'player' : 'opponent', 'target');
+  const playerLead = state.scores.player - state.scores.opponent;
+  const remainingRounds = Math.max(0, state.roundLimit - state.round);
+
+  // Only end early when the trailing side cannot catch up, even by winning
+  // the maximum three Chart available to one player in every remaining round.
+  if (remainingRounds > 0 && Math.abs(playerLead) > MAX_CHARTS_PER_PLAYER_PER_ROUND * remainingRounds) {
+    finish(state, playerLead > 0 ? 'player' : 'opponent', 'score-clinch');
     return true;
   }
-  if (pReached && oReached && p !== o) {
-    finish(state, p > o ? 'player' : 'opponent', 'target');
-    return true;
-  }
-  if (state.round >= NORMAL_ROUNDS) {
-    if (p !== o) {
-      finish(state, p > o ? 'player' : 'opponent', 'chart-lead');
+
+  if (state.round >= state.roundLimit) {
+    if (playerLead !== 0) {
+      finish(state, playerLead > 0 ? 'player' : 'opponent', 'round-limit');
       return true;
     }
     if (state.territories.player !== state.territories.opponent) {
@@ -65,12 +64,15 @@ function decideNormalEnd(state) {
 }
 
 export function createGame({ seed = 'asterlock-demo', difficulty = 'standard' } = {}) {
-  const playerDeck = createDeck(createRng(`${seed}:player-deck`));
-  const opponentDeck = createDeck(createRng(`${seed}:opponent-deck`));
+  const randomPlayer = createRng(`${seed}:player-deck`);
+  const randomOpponent = createRng(`${seed}:opponent-deck`);
+  const playerDeck = createDeck(randomPlayer);
+  const opponentDeck = createDeck(randomOpponent);
   const forecastDeck = makeForecastDeck(seed);
   const state = {
     seed: String(seed),
     difficulty: DIFFICULTIES[difficulty] ? difficulty : 'standard',
+    roundLimit: roundLimitFor(difficulty),
     phase: 'planning',
     round: 1,
     sudden: false,
@@ -108,7 +110,7 @@ export function setChoice(state, updates) {
 
 export function applyResolvedRound(state, playerAction, opponentAction) {
   if (state.phase !== 'planning' || !playerAction || !opponentAction) {
-    throw new Error('This round is not ready to resolve.');
+    throw new Error('Round is not ready to resolve.');
   }
   const forecastAtCommit = state.forecast;
   const resolution = state.sudden
@@ -147,6 +149,7 @@ export function applyResolvedRound(state, playerAction, opponentAction) {
   state.scores.opponent += resolution.opponentPoints;
   state.territories.player += resolution.playerTerritories;
   state.territories.opponent += resolution.opponentTerritories;
+
   if (!decideNormalEnd(state)) state.phase = 'resolved';
   return state;
 }
@@ -164,6 +167,7 @@ export function advanceAfterResolution(state) {
     setFreshChoice(state);
     return state;
   }
+
   if (state.phase === 'sudden-ready') {
     state.sudden = true;
     state.suddenRound = 1;
@@ -174,6 +178,7 @@ export function advanceAfterResolution(state) {
     setFreshChoice(state);
     return state;
   }
+
   if (state.phase === 'sudden-resolved') {
     drawIfPossible(state);
     if (state.hands.player.length === 0 || state.hands.opponent.length === 0) {
@@ -188,3 +193,4 @@ export function advanceAfterResolution(state) {
   }
   return state;
 }
+
