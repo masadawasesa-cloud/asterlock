@@ -1,2 +1,57 @@
-# asterlock
-ASTERLOCK — Read the light. Guard the gap. A sky-cartographer card duel of Sweep vs Focus.
+# Asterlock
+
+[![Competition](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![Rank](https://make.fun/badge/best-card-game-20261218-0000/masadawasesa-cloud/asterlock/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+[![Reward](https://make.fun/badge/best-card-game-20261218-0000/masadawasesa-cloud/asterlock/reward.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
+
+**Read the light. Guard the gap.**
+
+Asterlock is an offline card duel between two sky-cartographers, Tavi Quill
+and Orin Vale, charting a moving signal called The Wake before the other
+does. Every card can be played for breadth or precision — and whichever
+you choose, the gap you leave can be exploited.
+
+## How it plays
+
+- A shared design of 24 signal cards: four glyph suits (Arc, Knot, Shard,
+  Ripple) × values 1–6. Both hands stay face-up; only this round's locked
+  choice is hidden.
+- The board is three sectors — East, Zenith, West. Each round's Forecast
+  marks a **Beacon** worth 2 Chart and a **Veil** sector, plus a Resonance
+  suit per sector (matching suit = +1 signal).
+- Each round both cartographers secretly lock one card and a mode:
+  - **Sweep** splits the card's value across the two open sectors, but
+    cannot touch the Veil.
+  - **Focus** puts the full value into one sector — including through
+    the Veil — and leaves the other two open.
+- Higher influence holds the sector and its Chart. First to **8 Chart**
+  wins; after nine Forecasts the Chart leader wins, territories break a
+  tie, and a dead heat goes to a Sudden Signal on the Beacon.
+- Orin plays by the same rules from public information only, with three
+  difficulties (Story, Standard, Sharp) and a readable habit tell.
+
+## Controls
+
+- Click a card (or keys **1–5**), choose **Focus** (**F**) or **Sweep**
+  (**S**), pick the sector, then **Lock Signal** (**Enter**).
+- **H** rules, **M** mute, **Esc** closes dialogs, arrows move the target.
+
+## Run it
+
+Static files, no build step, no network:
+
+```sh
+node serve.ts        # then open http://localhost:8080
+# or: cd game && python3 -m http.server 8080
+```
+
+## Structure
+
+- `game/` — the playable static game (HTML/CSS/JS modules + local art).
+- `game/src/` — one job per file: `config`, `cards`, `rng`, `rules`,
+  `state`, `ai`, `render`, `main`, `audio`, `art`, `choices`, `shots`.
+- `screenshots/` — real renders of the game (table, title, win, loss).
+- `main.ts` + `vendor/makefun-game.ts` — make.fun hand-in and dossier.
+
+Original characters, names, art, and glyph suits made for this game.
+MIT licensed; see `LICENSE`.
