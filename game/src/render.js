@@ -1,4 +1,4 @@
-import { DIFFICULTIES, FOCUS_PRECISION_BONUS, SECTORS, SUIT_BY_ID } from './config.js';
+import { DIFFICULTIES, FOCUS_PRECISION_BONUS, SECTORS, SUITS, SUIT_BY_ID } from './config.js';
 import { glyphSvg, orbitSvg } from './art.js';
 import { calculateInfluence, legalActions } from './rules.js';
 import { currentAction } from './choices.js';
@@ -24,6 +24,24 @@ function renderScore(name, score, side, territory, delta = 0) {
   </div>`;
 }
 
+function renderLeaderIndicator(state) {
+  const lead = state.scores.player - state.scores.opponent;
+  if (lead === 0) return '<span class="score-lead-indicator score-lead-indicator--tied" aria-label="Chart score tied; sectors break the tie"><i aria-hidden="true">◆</i><b>TIED SCORE</b><strong>SECTORS</strong></span>';
+  const side = lead > 0 ? 'tavi' : 'orin';
+  const amount = Math.abs(lead);
+  const name = lead > 0 ? 'TAVI' : 'ORIN';
+  return `<span class="score-lead-indicator score-lead-indicator--${side}" aria-label="${name} leads by ${amount} Chart"><i aria-hidden="true">◆</i><b>${name} LEADS</b><strong>+${amount}</strong></span>`;
+}
+
+function characterReactionClass(state, side) {
+  const sectors = state.roundResult?.sectorResults ?? [];
+  const wins = sectors.filter((entry) => entry.winner === side).length;
+  const losses = sectors.filter((entry) => entry.winner && entry.winner !== side).length;
+  if (wins > losses) return 'is-react-win';
+  if (losses > wins) return 'is-react-loss';
+  return '';
+}
+
 function renderCard(card, { selected = false, compact = false, disabled = false, owner = 'player', launching = false, pending = false } = {}) {
   const suit = SUIT_BY_ID[card.suit];
   if (!suit) return '';
@@ -38,13 +56,15 @@ function renderCard(card, { selected = false, compact = false, disabled = false,
   return `<div class="${classes}" data-card-id="${escapeHTML(card.id)}" role="listitem" aria-label="${label}">${contents}</div>`;
 }
 
-function renderSector(state, sector, actionPreview, opponentCeiling) {
+function renderSector(state, sector, actionPreview, opponentCeiling, ui) {
   const forecast = state.forecast;
   const resonance = forecast.resonance[sector.id];
   const suit = SUIT_BY_ID[resonance];
   const result = state.roundResult?.sectorResults?.find((entry) => entry.sector === sector.id);
   const isBeacon = forecast.beacon === sector.id;
   const isVeil = forecast.veil === sector.id;
+  const beaconArriving = ui.forecastTransition?.toBeacon === sector.id && ui.forecastTransition?.fromBeacon !== sector.id;
+  const veilArriving = ui.forecastTransition?.toVeil === sector.id && ui.forecastTransition?.fromVeil !== sector.id;
   const canChoose = state.phase === 'planning' && !state.isRevealing && !state.sudden;
   const focusTarget = state.choice.mode === 'focus' && state.choice.focusSector === sector.id;
   const sweepTarget = state.choice.mode === 'sweep' && !isVeil;
@@ -62,6 +82,7 @@ function renderSector(state, sector, actionPreview, opponentCeiling) {
   const classes = [
     'sector-tile', `sector-tile--${sector.id}`,
     isBeacon ? 'is-beacon' : '', isVeil ? 'is-veiled' : '',
+    beaconArriving || veilArriving ? 'is-forecast-arriving' : '',
     focusTarget || heavyTarget ? 'is-targeted' : '', sweepTarget ? 'is-swept' : '',
     veilBlocked ? 'is-sweep-blocked' : '',
     wonByPlayer ? 'is-won-player' : '', wonByOpponent ? 'is-won-opponent' : '',
@@ -91,7 +112,7 @@ function renderSector(state, sector, actionPreview, opponentCeiling) {
     : `<div class="influence-readout" role="group" aria-label="Influence projection"><span class="influence-caption" aria-hidden="true">INFLUENCE</span><div class="influence-row"><span class="influence-chip influence-chip--tavi ${preview ? 'has-preview' : ''}"><span>TAVI</span><b>${preview || '—'}</b></span><span class="influence-chip influence-chip--orin"><span>ORIN MAKS.</span><b>${actionPreview && !state.isRevealing ? opponentCeiling : '?'}</b></span></div></div>`;
   const body = `<span class="sector-head"><b>${sectorLabel}</b><span class="sector-compass">${sector.compass}</span></span>
     <span class="sector-badges">${statusBadges}</span>
-    <span class="sector-illustration sector-relief--${sector.id}" aria-hidden="true">${orbitSvg()}<span class="sector-glyph sector-glyph--${resonance}">${glyphSvg(resonance)}</span><span class="sector-star">${isBeacon ? '✦' : '◆'}</span></span>
+    <span class="sector-illustration sector-relief--${sector.id}" aria-hidden="true"><img class="sector-terrain" src="./assets/sector-${sector.id}-relief.webp" alt="" draggable="false"><span class="sector-capture-wave"></span>${orbitSvg()}<span class="sector-glyph sector-glyph--${resonance}">${glyphSvg(resonance)}</span><span class="sector-star">${isBeacon ? '✦' : '◆'}</span></span>
     <span class="sector-resonance"><span class="resonance-chip resonance-chip--${resonance}">${glyphSvg(resonance)} <span>RESONANCE ${suit.short} <b>+1</b></span></span></span>
     ${influence}
     <span class="sector-target-note ${result ? 'is-result' : ''}">${statusText}</span>`;
@@ -119,6 +140,56 @@ function renderSfx(state) {
   return '<span class="sfx-stamp sfx-stamp--small" aria-hidden="true">PAW!</span>';
 }
 
+function revealTargets(action, forecast) {
+  if (!action) return [];
+  if (action.mode === 'focus') return action.target ? [action.target] : [];
+  return SECTORS.filter((sector) => sector.id !== forecast.veil).map((sector) => sector.id);
+}
+
+function renderRevealFX(state) {
+  if (!state.isRevealing || !state.pendingActions) return '';
+  const x = { east: 16.5, zenith: 50, west: 83.5 };
+  const paths = [];
+  const impacts = [];
+  for (const side of ['player', 'opponent']) {
+    const action = state.pendingActions[side];
+    const targets = revealTargets(action, state.forecast);
+    targets.forEach((target, index) => {
+      const targetX = x[target];
+      if (targetX === undefined) return;
+      const startX = side === 'player' ? 0 : 100;
+      const startY = side === 'player' ? 78 : 22;
+      const curveY = side === 'player' ? 34 + index * 4 : 66 - index * 4;
+      const delay = `${(side === 'opponent' ? .08 : 0) + index * .06}s`;
+      const d = `M ${startX} ${startY} Q ${(startX + targetX) / 2} ${curveY} ${targetX} 50`;
+      paths.push(`<path class="signal-trail signal-trail--${side} signal-trail--${action.mode}" data-target="${target}" d="${d}" pathLength="1" style="--trail-delay:${delay}"></path>`);
+      impacts.push(`<circle class="signal-impact signal-impact--${side} ${target === state.forecast.veil ? 'signal-impact--veil' : ''}" data-target="${target}" cx="${targetX}" cy="50" r="2.2" style="--trail-delay:${delay}"></circle>`);
+    });
+  }
+  const playerMode = state.pendingActions.player?.mode ?? 'focus';
+  const opponentMode = state.pendingActions.opponent?.mode ?? 'focus';
+  return `<div class="reveal-impact" aria-hidden="true" data-player-mode="${playerMode}" data-opponent-mode="${opponentMode}"><svg class="reveal-path-layer" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><filter id="signal-glow"><feGaussianBlur stdDeviation="1.25" result="blur"></feGaussianBlur><feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter></defs>${paths.join('')}${impacts.join('')}</svg><span class="reveal-burst"><i></i><b>CLASH</b></span></div>`;
+}
+
+function renderForecastShift(state, ui) {
+  const shift = ui.forecastTransition;
+  if (!shift || state.phase !== 'planning') return '';
+  const x = { east: 16.5, zenith: 50, west: 83.5 };
+  const markers = [];
+  for (const marker of ['beacon', 'veil']) {
+    const from = shift[`from${marker[0].toUpperCase()}${marker.slice(1)}`];
+    const to = shift[`to${marker[0].toUpperCase()}${marker.slice(1)}`];
+    if (from === to || (!from && !to)) continue;
+    const start = x[from] ?? x[to] ?? 50;
+    const end = x[to] ?? start;
+    const label = marker === 'beacon' ? 'BEACON' : 'VEIL';
+    const icon = marker === 'beacon' ? '✦' : '▧';
+    const departing = !to ? 'is-departing' : '';
+    markers.push(`<span class="forecast-shift forecast-shift--${marker} ${departing}" style="--from-x:${start}%;--to-x:${end}%"><b>${icon}</b><small>${label}</small></span>`);
+  }
+  return markers.length ? `<div class="forecast-shift-layer" aria-hidden="true">${markers.join('')}</div>` : '';
+}
+
 function resultSectorLine(result) {
   return result.sectorResults.map((entry) => {
     const name = SECTORS.find((sector) => sector.id === entry.sector)?.name ?? entry.sector;
@@ -135,18 +206,58 @@ function forecastShort(forecast) {
   return `Beacon ${beacon} · Veil ${veil} · Resonance Beacon ${beaconSuit}`;
 }
 
+function historyActionSummary(action, forecast) {
+  if (!action?.card) return 'Signal not recorded';
+  const suit = SUIT_BY_ID[action.card.suit];
+  const cardText = `${action.card.rank} ${suit?.short ?? action.card.suit}`;
+  if (action.mode === 'focus') {
+    const target = SECTORS.find((sector) => sector.id === action.target)?.name ?? 'sector';
+    return `${cardText} · FOCUS → ${target}${action.target === forecast?.veil ? ' · VEIL' : ''}`;
+  }
+  const open = SECTORS.filter((sector) => sector.id !== forecast?.veil);
+  const heavy = open.find((sector) => sector.id === action.heavySector) ?? open[0];
+  const light = open.find((sector) => sector.id !== heavy?.id) ?? open[1];
+  return `${cardText} · SWEEP → ${heavy?.name ?? '—'} + ${light?.name ?? '—'}`;
+}
+
+function historyScore(entry, side) {
+  return (entry.sectorResults ?? []).reduce((sum, sector) => sum + (sector.winner === side ? sector.points : 0), 0);
+}
+
+function renderHistoryModal(state) {
+  if (!state) return '';
+  const entries = [...state.history].reverse();
+  const rows = entries.map((entry) => {
+    const playerPoints = historyScore(entry, 'player');
+    const opponentPoints = historyScore(entry, 'opponent');
+    const roundName = entry.sudden ? `S${String(entry.round).replace(/^S/, '')}` : `R${String(entry.round).padStart(2, '0')}`;
+    return `<article class="history-row" role="listitem">
+      <header class="history-row-head"><b>${roundName}</b><span>TAVI ${playerPoints} <i>—</i> ORIN ${opponentPoints} CHART</span></header>
+      <div class="history-actions"><p class="history-action history-action--tavi"><b>TAVI</b><span>${escapeHTML(historyActionSummary(entry.player, entry.forecast))}</span></p><p class="history-action history-action--orin"><b>ORIN</b><span>${escapeHTML(historyActionSummary(entry.opponent, entry.forecast))}</span></p></div>
+      <p class="history-forecast">${escapeHTML(forecastShort(entry.forecast))}</p>
+      <p class="history-sector-result">${escapeHTML(resultSectorLine({ sectorResults: entry.sectorResults ?? [] }))}</p>
+    </article>`;
+  }).join('');
+  return `<div class="modal-scrim history-scrim" data-action="close-modal" role="presentation"><section class="comic-modal history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title" tabindex="-1" ${focusKey('modal')}>
+    <button class="modal-close" type="button" data-action="close-modal" ${focusKey('close-modal')} aria-label="Close round history">×</button>
+    <p class="eyebrow"><span class="eyebrow-line"></span> FIELD LOG · ${entries.length} ROUND <span class="eyebrow-line"></span></p><h2 id="history-title">RE-READ THE SIGNALS.</h2><p class="modal-lede">The cards, modes, Forecast, and Chart contested every round.</p>
+    <div class="history-list" role="list">${rows || '<p class="history-empty">No round has finished yet. Your first choice will be recorded here.</p>'}</div>
+    <div class="modal-bottom"><span>PRESS L TO OPEN HISTORY.</span><button class="action-button action-button--primary" type="button" data-action="close-modal" ${focusKey('close-modal-primary')}>DONE <span aria-hidden="true">→</span></button></div>
+  </section></div>`;
+}
+
 function renderActionDock(state, preview) {
   if (state.phase === 'resolved') {
     const result = state.roundResult;
     const next = state.forecastDeck[state.forecastIndex + 1] ?? null;
     return `<div class="result-dock result-dock--report" role="status" aria-live="polite">
       <div class="result-report-main"><span class="result-kicker">ROUND RESULT ${String(state.round).padStart(2, '0')}</span><b>TAVI +${result.playerPoints} <small>·</small> ORIN +${result.opponentPoints} CHART</b><span class="round-forecast-log">FORECAST · ${escapeHTML(forecastShort(state.forecast))}</span><span class="round-sector-log">${escapeHTML(resultSectorLine(result))}</span></div>
-      <div class="next-forecast"><span>FORECAST BERIKUTNYA</span><b>${escapeHTML(forecastShort(next))}</b></div>
+      <div class="next-forecast"><span>NEXT FORECAST</span><b>${escapeHTML(forecastShort(next))}</b></div>
       <button class="action-button action-button--primary" type="button" data-action="advance" ${focusKey('advance-round')}>ROUND ${String(state.round + 1).padStart(2, '0')} <span aria-hidden="true">→</span></button>
     </div>`;
   }
   if (state.phase === 'sudden-ready') {
-    return `<div class="result-dock result-dock--sudden" role="status"><div class="result-copy"><b>Chart and sectors tied after ${state.roundLimit} rounds.</b><span>One deciding signal will contest the Beacon, worth three Chart.</span></div><button class="action-button action-button--primary" type="button" data-action="advance" ${focusKey('advance-round')}>OPEN SUDDEN SIGNAL <span aria-hidden="true">→</span></button></div>`;
+    return `<div class="result-dock result-dock--sudden" role="status"><div class="result-copy"><b>Chart and sectors tied after ${state.roundLimit} round.</b><span>One deciding signal will contest the Beacon, worth three Chart.</span></div><button class="action-button action-button--primary" type="button" data-action="advance" ${focusKey('advance-round')}>OPEN SUDDEN SIGNAL <span aria-hidden="true">→</span></button></div>`;
   }
   if (state.phase === 'sudden-resolved') {
     const result = state.roundResult;
@@ -175,18 +286,18 @@ function renderActionDock(state, preview) {
       : 'VALUE SPLIT · 2 OPEN';
 
   const canCommit = Boolean(preview) && !state.isRevealing;
-  let previewText = 'Pick a card to see Tavi’s influence and Orin’s highest counter ceiling; the ceiling is not a locked action.';
+  let previewText = 'Pick a card to preview influence.';
   if (preview) {
     const suit = SUIT_BY_ID[preview.card.suit];
     if (state.sudden) {
       const influence = calculateInfluence(preview, state.forecast.beacon, state.forecast);
-      previewText = `${preview.card.rank} ${suit.name} + ${FOCUS_PRECISION_BONUS} precision → Beacon ${influence} influence. Orin’s choice stays hidden.`;
+      previewText = `${preview.card.rank} ${suit.short} +1 PRECISION → Beacon ${influence}. Lock Orin tersembunyi.`;
     } else if (preview.mode === 'focus') {
       const influence = calculateInfluence(preview, preview.target, state.forecast);
       const sector = SECTORS.find((entry) => entry.id === preview.target);
-      previewText = `${preview.card.rank} ${suit.name} + ${FOCUS_PRECISION_BONUS} precision${state.forecast.resonance?.[preview.target] === preview.card.suit ? ' + 1 Resonance' : ''} → ${sector?.name ?? 'sector'} ${influence} influence. Orin’s ceiling on the tile is not a locked action.`;
+      previewText = `${preview.card.rank} ${suit.short} +1 PRECISION${state.forecast.resonance?.[preview.target] === preview.card.suit ? ' +1 RESONANCE' : ''} → ${sector?.name ?? 'sector'} ${influence}. Orin max ≠ lock.`;
     } else {
-      previewText = `Sweep ${suit.name}: ${sweepHeavyValue} to ${heavy.name}, ${sweepLightValue} to ${light.name}. Veil closed; tile numbers are Orin’s legal counter ceiling, not a locked action.`;
+      previewText = `SWEEP ${suit.short}: ${heavy.name} ${sweepHeavyValue} + ${light.name} ${sweepLightValue}. Veil is closed.`;
     }
   }
   const focusDisabled = !card || state.sudden || state.isRevealing;
@@ -271,8 +382,12 @@ export function renderTitle(ui) {
         <p class="title-description">Sweep splits your signal across two sectors. Focus sends the full value +1 Precision into one sector—even through the Veil.</p>
         <div class="title-mechanics"><span><i class="mechanic-ring" aria-hidden="true">↗</i> <b>REACH · 2 SECTORS</b></span><b class="mechanic-vs">VS</b><span><i class="mechanic-ring mechanic-ring--amber" aria-hidden="true">⌁</i> <b>PRECISION +1</b></span></div>
         <div class="difficulty-picker" role="group" aria-label="Choose difficulty">
-          ${Object.values(DIFFICULTIES).map((item) => `<button type="button" class="difficulty-button ${ui.difficulty === item.id ? 'is-active' : ''}" data-action="set-difficulty" data-difficulty="${item.id}" ${focusKey(`difficulty-${item.id}`)} aria-pressed="${ui.difficulty === item.id}" aria-label="${item.name}, ${item.rounds} rounds. ${item.subtitle}." title="${item.subtitle}">${item.name}<small>${item.rounds} ROUND</small></button>`).join('')}
+          ${Object.values(DIFFICULTIES).map((item) => {
+            const cue = { story: 'LEBIH RAMAH', standard: 'BACA POLA', sharp: 'LEBIH CERMAT' }[item.id];
+            return `<button type="button" class="difficulty-button ${ui.difficulty === item.id ? 'is-active' : ''}" data-action="set-difficulty" data-difficulty="${item.id}" ${focusKey(`difficulty-${item.id}`)} aria-pressed="${ui.difficulty === item.id}" aria-label="${item.name}, ${item.rounds} round. ${item.subtitle}." title="${item.subtitle}">${item.name}<small>${item.rounds} ROUND</small><em>${cue}</em></button>`;
+          }).join('')}
         </div>
+        <p class="difficulty-note" aria-live="polite">${escapeHTML(difficulty.subtitle.split('·').at(-1).trim())}</p>
         <div class="title-actions"><button class="action-button action-button--primary title-start" type="button" data-action="start" ${focusKey('start-game')}>START DUEL <span aria-hidden="true">→</span></button><button class="text-button" type="button" data-action="show-rules" ${focusKey('show-rules-secondary')}>HOW TO PLAY <span aria-hidden="true">↗</span></button></div>
         <p class="title-footnote">OFFLINE · NO CONNECTION · <span>${difficulty.rounds} SCHEDULED ROUNDS</span></p>
       </div>
@@ -294,6 +409,7 @@ function forecastTooltip(state) {
     <p><b>✦ BEACON · ${beacon}</b><span>This sector gives ${points} Chart when won${state.sudden ? ' in Sudden Signal' : '; other sectors give 1'}.</span></p>
     <p><b>${glyphSvg(state.forecast.resonance[state.forecast.beacon])} RESONANCE</b><span>A suit matching the sector glyph gives +1 influence. Every sector has its own suit.</span></p>
     <p><b>▧ VEIL · ${veil}</b><span>${veilCopy}</span></p>
+    <div class="forecast-suit-legend" role="group" aria-label="Suit legend; matching suit adds one influence">${SUITS.map((suit) => `<span class="suit-key suit-key--${suit.id}">${glyphSvg(suit.id)}<b>${suit.short}</b></span>`).join('')}<small>MATCH · +1</small></div>
   </div>`;
 }
 
@@ -309,7 +425,7 @@ export function renderGame(state, ui) {
     sector.id,
     Math.max(0, ...visibleActions.map((action) => calculateInfluence(action, sector.id, state.forecast))),
   ]));
-  const sectorTiles = SECTORS.map((sector) => renderSector(state, sector, preview, opponentCeilings[sector.id])).join('');
+  const sectorTiles = SECTORS.map((sector) => renderSector(state, sector, preview, opponentCeilings[sector.id], ui)).join('');
   const taviDelta = state.roundResult?.playerPoints ?? 0;
   const orinDelta = state.roundResult?.opponentPoints ?? 0;
   const beaconName = SECTORS.find((sector) => sector.id === state.forecast.beacon)?.name ?? '—';
@@ -318,36 +434,72 @@ export function renderGame(state, ui) {
   const compactForecast = state.sudden
     ? 'VEIL OPEN · FOCUS ONLY · BEACON +3 CHART'
     : `✦ BEACON ${beaconName} ×2 · ${beaconSuit} +1 · ▧ VEIL ${veilName} — NO SWEEP`;
-  const musicButton = `<button class="icon-button icon-button--small" type="button" data-action="toggle-sound" ${focusKey('toggle-sound')} aria-label="${ui.soundEnabled ? 'Mute sound' : 'Unmute sound'}" aria-pressed="${ui.soundEnabled}">${ui.soundEnabled ? '♫' : '♪'}</button>`;
+  const musicButton = `<button class="icon-button icon-button--small" type="button" data-action="toggle-sound" ${focusKey('toggle-sound')} title="${ui.soundEnabled ? 'Mute sound' : 'Unmute sound'}" aria-label="${ui.soundEnabled ? 'Mute sound' : 'Unmute sound'}" aria-pressed="${ui.soundEnabled}">${ui.soundEnabled ? '♫' : '♪'}</button>`;
   return `<section class="app-screen duel-screen">
     <div class="duel-art" aria-hidden="true"></div><div class="duel-grain" aria-hidden="true"></div>
     <header class="duel-topbar">
       <button class="duel-brand" type="button" data-action="back-title" ${focusKey('back-title')} aria-label="Back to title"><span class="brand-orbit" aria-hidden="true">✦</span><span><b>ASTERLOCK</b><small>FIELD NOTES 01</small></span></button>
-      <div class="top-scoreboard">${renderScore('TAVI', state.scores.player, 'tavi', state.territories.player, taviDelta)}<span class="score-divider" aria-hidden="true">—</span>${renderScore('ORIN', state.scores.opponent, 'orin', state.territories.opponent, orinDelta)}</div>
-      <div class="top-controls"><span class="round-tag">${renderRoundLabel(state)}</span><button class="icon-button icon-button--small" type="button" data-action="show-settings" ${focusKey('show-settings')} aria-label="Settings">⚙</button><button class="icon-button icon-button--small" type="button" data-action="show-rules" ${focusKey('show-rules')}>? <span class="sr-only">Rules</span></button>${musicButton}</div>
+      <div class="top-scoreboard">${renderScore('TAVI', state.scores.player, 'tavi', state.territories.player, taviDelta)}<span class="score-divider" aria-hidden="true">—</span>${renderScore('ORIN', state.scores.opponent, 'orin', state.territories.opponent, orinDelta)}${renderLeaderIndicator(state)}</div>
+      <div class="top-controls"><span class="round-tag">${renderRoundLabel(state)}</span><button class="icon-button icon-button--small" type="button" data-action="show-settings" ${focusKey('show-settings')} title="Settings" aria-label="Settings">⚙</button><button class="icon-button icon-button--small" type="button" data-action="show-rules" ${focusKey('show-rules')} title="Rules and help" aria-label="Rules and help">? <span class="sr-only">Rules</span></button>${musicButton}</div>
     </header>
     ${renderOpponentHand(state)}
     <section class="arena-stage" aria-label="Three-sector signal board">
       <div class="arena-backdrop" aria-hidden="true"></div>
-      <div class="arena-topline"><span class="forecast-stamp"><i aria-hidden="true">✦</i> ${forecastLabel}</span><span class="forecast-note">${escapeHTML(compactForecast)}</span><button class="forecast-help-trigger" type="button" data-action="toggle-forecast-help" ${focusKey('forecast-help')} aria-expanded="${ui.forecastHelp}" aria-controls="forecast-help" aria-label="${ui.forecastHelp ? 'Close' : 'Open'} Forecast guide">i</button><span class="turn-dots" aria-label="${state.sudden ? `Sudden Signal ${state.suddenRound}` : `Round ${state.round} of ${state.roundLimit}`}">${state.sudden ? '◆ SUDDEN' : `✦ ${state.round}/${state.roundLimit}`}</span></div>
+      <div class="arena-topline"><span class="forecast-stamp"><i aria-hidden="true">✦</i> ${forecastLabel}</span><span class="forecast-note">${escapeHTML(compactForecast)}</span><button class="forecast-help-trigger" type="button" data-action="toggle-forecast-help" ${focusKey('forecast-help')} aria-expanded="${ui.forecastHelp}" aria-controls="forecast-help" aria-label="${ui.forecastHelp ? 'Close' : 'Open'} Forecast guide">i</button><button class="turn-dots history-trigger" type="button" data-action="show-history" ${focusKey('round-history')} title="Open round history (L)" aria-label="Open round history ${state.sudden ? `Sudden Signal ${state.suddenRound}` : `${state.round} of ${state.roundLimit}`}">${state.sudden ? '◆ SUDDEN' : `✦ ${state.round}/${state.roundLimit}`}<span aria-hidden="true">↶</span></button></div>
       ${ui.forecastHelp ? forecastTooltip(state) : ''}
       <div class="arena-table">
-        <div class="character-panel character-panel--tavi" aria-label="Tavi Quill"><img src="./assets/tavi.webp" alt="" draggable="false"><span class="character-caption"><b>TAVI</b><small>THE FIELD CARTOGRAPHER</small></span><span class="portrait-ink" aria-hidden="true"></span></div>
-        <div class="sector-board">${sectorTiles}<div class="board-sfx">${renderSfx(state)}</div></div>
-        <div class="character-panel character-panel--orin" aria-label="Orin Vale"><img src="./assets/orin.webp" alt="" draggable="false"><span class="character-caption"><b>ORIN</b><small>THE ARCHIVIST</small></span><span class="portrait-ink" aria-hidden="true"></span></div>
+        <div class="character-panel character-panel--tavi ${characterReactionClass(state, 'player')}" aria-label="Tavi Quill"><img src="./assets/tavi.webp" alt="" draggable="false"><span class="character-caption"><b>TAVI</b><small>THE FIELD CARTOGRAPHER</small></span><span class="portrait-ink" aria-hidden="true"></span></div>
+        <div class="sector-board">${sectorTiles}<div class="board-sfx">${renderRevealFX(state)}${renderForecastShift(state, ui)}${renderSfx(state)}</div></div>
+        <div class="character-panel character-panel--orin ${characterReactionClass(state, 'opponent')}" aria-label="Orin Vale"><img src="./assets/orin.webp" alt="" draggable="false"><span class="character-caption"><b>ORIN</b><small>THE ARCHIVIST</small></span><span class="portrait-ink" aria-hidden="true"></span></div>
       </div>
       ${state.isRevealing ? '<div class="reveal-ribbon" role="status"><span class="reveal-star" aria-hidden="true">✦</span> TAVI AND ORIN LOCK THEIR SIGNALS… <span class="reveal-star" aria-hidden="true">✦</span></div>' : ''}
       ${renderActionDock(state, preview)}
     </section>
     ${renderPlayerHand(state)}
-    ${renderModal(ui.modal, ui)}
+    ${renderModal(ui.modal, ui, state)}
   </section>`;
+}
+
+function renderRoundScoreStrip(state) {
+  if (!state.history.length) return '';
+  const chips = state.history.map((entry) => {
+    const playerPoints = historyScore(entry, 'player');
+    const opponentPoints = historyScore(entry, 'opponent');
+    const round = entry.sudden ? `S${String(entry.round).replace(/^S/, '')}` : `R${String(entry.round).padStart(2, '0')}`;
+    const winner = playerPoints > opponentPoints ? 'TAVI' : opponentPoints > playerPoints ? 'ORIN' : 'SERI';
+    return `<span class="round-score-chip ${winner === 'TAVI' ? 'round-score-chip--tavi' : winner === 'ORIN' ? 'round-score-chip--orin' : 'round-score-chip--tied'}"><b>${round}</b><span>${playerPoints}–${opponentPoints}</span></span>`;
+  }).join('');
+  return `<div class="round-score-strip" role="group" aria-label="Chart score per round, Tavi then Orin">${chips}</div>`;
+}
+
+function renderBestMoment(state) {
+  const entries = state.history ?? [];
+  if (!entries.length) return '';
+  let best = null;
+  for (const entry of entries) {
+    const beacon = (entry.sectorResults ?? []).find((sector) => sector.sector === entry.forecast?.beacon && sector.winner);
+    if (beacon && (!best || beacon.points > best.points)) best = { entry, sector: beacon, isBeacon: true };
+  }
+  if (!best) {
+    for (const entry of entries) {
+      const sector = (entry.sectorResults ?? []).filter((result) => result.winner).sort((a, b) => b.points - a.points)[0];
+      if (sector && (!best || sector.points > best.points)) best = { entry, sector, isBeacon: false };
+    }
+  }
+  if (!best) return '<p class="best-moment"><b>BEST MOMENT</b><span>Every sector stays open until the final signal.</span></p>';
+  const side = best.sector.winner;
+  const name = side === 'player' ? 'TAVI' : 'ORIN';
+  const action = best.entry[side === 'player' ? 'player' : 'opponent'];
+  const mode = action?.mode === 'sweep' ? 'SWEEP' : 'FOCUS';
+  const sector = SECTORS.find((item) => item.id === best.sector.sector)?.name ?? best.sector.sector;
+  const round = best.entry.sudden ? `S${String(best.entry.round).replace(/^S/, '')}` : `R${String(best.entry.round).padStart(2, '0')}`;
+  return `<p class="best-moment"><b>BEST MOMENT · ${round}</b><span>${name} menguasai ${best.isBeacon ? 'BEACON' : sector} via ${mode} · +${best.sector.points} CHART</span></p>`;
 }
 
 function reasonText(state) {
   if (state.finishReason === 'score-clinch') return 'The Chart lead can no longer be caught in the remaining rounds.';
-  if (state.finishReason === 'round-limit') return `Most Chart after ${state.roundLimit} rounds decides the winner.`;
-  if (state.finishReason === 'territory-lead') return `Chart tied; Tavi and Orin are separated by sector count after ${state.roundLimit} rounds.`;
+  if (state.finishReason === 'round-limit') return `Most Chart after ${state.roundLimit} round decides the winner.`;
+  if (state.finishReason === 'territory-lead') return `Chart tied; Tavi and Orin are separated by sector count after ${state.roundLimit} round.`;
   if (state.finishReason === 'sudden-signal') return 'One Focus breaks the deadlock and locks the Beacon.';
   if (state.finishReason === 'dead-heat') return 'No signals remain to separate the two cartographers.';
   return 'One map ends up more complete than the other.';
@@ -369,15 +521,16 @@ function renderGameOver(state, ui) {
   return `<section class="app-screen end-screen ${playerWon ? 'end-screen--win' : drawn ? 'end-screen--draw' : 'end-screen--loss'}">
     <div class="end-art" aria-hidden="true"></div><div class="end-shade" aria-hidden="true"></div>
     <header class="end-topbar"><button class="duel-brand" type="button" data-action="back-title" ${focusKey('back-title')}><span class="brand-orbit" aria-hidden="true">✦</span><span><b>ASTERLOCK</b><small>CHART CLOSED</small></span></button><span class="end-round-tag">${state.sudden ? 'SUDDEN SIGNAL' : `DONE · ROUND ${String(state.round).padStart(2, '0')} / ${state.roundLimit}`}</span><button class="icon-button" type="button" data-action="show-rules" ${focusKey('show-rules')}>? <span class="button-label">RULES</span></button></header>
-    <div class="end-composition"><div class="end-copy"><p class="eyebrow"><span class="eyebrow-line"></span> SKY NOTES <span class="eyebrow-line"></span></p><div class="end-sfx" aria-hidden="true">${sfx}</div><h1>${title}</h1><p class="end-subtitle">${subtitle}</p><p class="end-reason">${reasonText(state)}</p><div class="end-score"><span>TAVI</span><b>${scoreLead}</b><span>ORIN</span></div><div class="end-progress" aria-label="Chart share: Tavi ${taviFill} percent, Orin ${orinFill} percent"><i style="--fill:${taviFill}%"></i><i style="--fill:${orinFill}%"></i></div>${finalRoundSummary}<div class="end-actions"><button class="action-button action-button--primary" type="button" data-action="restart" ${focusKey('restart')}>REMATCH <span aria-hidden="true">↻</span></button><button class="text-button" type="button" data-action="back-title" ${focusKey('back-title-secondary')}>BACK TO TITLE <span aria-hidden="true">↗</span></button></div></div>
+    <div class="end-composition"><div class="end-copy"><p class="eyebrow"><span class="eyebrow-line"></span> SKY LOG <span class="eyebrow-line"></span></p><div class="end-sfx" aria-hidden="true">${sfx}</div><h1>${title}</h1><p class="end-subtitle">${subtitle}</p><p class="end-reason">${reasonText(state)}</p><div class="end-score"><span>TAVI</span><b>${scoreLead}</b><span>ORIN</span></div><div class="end-progress" aria-label="Chart share: Tavi ${taviFill} percent, Orin ${orinFill} percent"><i style="--fill:${taviFill}%"></i><i style="--fill:${orinFill}%"></i></div>${finalRoundSummary}${renderRoundScoreStrip(state)}${renderBestMoment(state)}<div class="end-actions"><button class="action-button action-button--primary" type="button" data-action="restart" ${focusKey('restart')}>REMATCH <span aria-hidden="true">↻</span></button><button class="text-button end-history-link" type="button" data-action="show-history" ${focusKey('round-history')}>HISTORY <span aria-hidden="true">↶</span></button><button class="text-button" type="button" data-action="back-title" ${focusKey('back-title-secondary')}>BACK TO TITLE <span aria-hidden="true">↗</span></button></div></div>
       <div class="end-characters"><div class="end-character end-character--tavi"><img src="./assets/tavi.webp" alt=""><span>TAVI<br><small>THE FIELD CARTOGRAPHER</small></span></div><div class="end-beacon" aria-hidden="true">${orbitSvg()}<b>✦</b></div><div class="end-character end-character--orin"><img src="./assets/orin.webp" alt=""><span>ORIN<br><small>THE ARCHIVIST</small></span></div></div></div>
     <footer class="end-footer"><span>ASTERLOCK · READ THE LIGHT. GUARD THE GAP.</span><span>SEED ${escapeHTML(state.seed)}</span></footer>
-    ${renderModal(ui.modal, ui)}
+    ${renderModal(ui.modal, ui, state)}
   </section>`;
 }
 
-function renderModal(modal, ui) {
+function renderModal(modal, ui, state = null) {
   if (!modal) return '';
+  if (modal === 'history') return renderHistoryModal(state);
   if (modal === 'onboarding') {
     const rounds = (DIFFICULTIES[ui.difficulty] ?? DIFFICULTIES.standard).rounds;
     return `<div class="modal-scrim onboarding-scrim" data-action="close-modal" role="presentation"><section class="comic-modal onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" tabindex="-1" ${focusKey('modal')}>
@@ -386,7 +539,7 @@ function renderModal(modal, ui) {
       <div class="onboarding-steps">
         <article class="onboarding-step"><span class="onboarding-number">01</span><span class="onboarding-icon onboarding-icon--card" aria-hidden="true">5</span><b>PICK ONE CARD</b><p>Values 1–6 are <strong>influence</strong>, , not Chart. Orin’s hand is open; the card he locks stays secret until signals are revealed.</p></article>
         <article class="onboarding-step onboarding-step--modes"><span class="onboarding-number">02</span><span class="onboarding-icon onboarding-icon--modes" aria-hidden="true">⌁ ↗</span><b>FOCUS OR SWEEP</b><p><strong>Focus:</strong> full value <em>+1 Precision</em> into one sector, can pierce the Veil. <strong>Sweep:</strong> value splits across two open sectors; the Veil stays closed.</p><div class="onboarding-formula"><span>WITHOUT RESONANCE</span><span>5 FOCUS → 6</span><span>5 SWEEP → 3 + 2</span></div></article>
-        <article class="onboarding-step"><span class="onboarding-number">03</span><span class="onboarding-icon onboarding-icon--chart" aria-hidden="true">✦</span><b>READ THE FORECAST · WIN</b><p>A matching Resonance suit gives <strong>+1 influence</strong>. The Beacon gives <strong>2 Chart</strong>. Lead in Chart to win; an uncatchable lead ends the duel early. After the <strong>${rounds} rounds</strong>, tied Chart is broken by sector count, then Sudden Signal.</p></article>
+        <article class="onboarding-step"><span class="onboarding-number">03</span><span class="onboarding-icon onboarding-icon--chart" aria-hidden="true">✦</span><b>READ THE FORECAST · WIN</b><p>A matching Resonance suit gives <strong>+1 influence</strong>. The Beacon gives <strong>2 Chart</strong>. Lead in Chart to win; an uncatchable lead ends the duel early. After the <strong>${rounds} round</strong>, tied Chart is broken by sector count, then Sudden Signal.</p></article>
       </div>
       <div class="modal-bottom"><button class="text-button onboarding-skip" type="button" data-action="skip-onboarding" ${focusKey('skip-onboarding')} aria-label="Skip onboarding guide">SKIP</button><button class="action-button action-button--primary" type="button" data-action="finish-onboarding" ${focusKey('finish-onboarding')}>READY · PICK A CARD <span aria-hidden="true">→</span></button></div>
     </section></div>`;
@@ -395,7 +548,7 @@ function renderModal(modal, ui) {
     return `<div class="modal-scrim" data-action="close-modal" role="presentation"><section class="comic-modal rules-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1" ${focusKey('modal')}>
       <button class="modal-close" type="button" data-action="close-modal" ${focusKey('close-modal')} aria-label="Close rules">×</button>
       <p class="eyebrow"><span class="eyebrow-line"></span> FIELD GUIDE 01 <span class="eyebrow-line"></span></p><h2 id="modal-title">READ THE PATTERN.</h2><p class="modal-lede">Every round is one decision: reach wider, or lock one signal.</p>
-      <div class="rule-panels"><article class="rule-panel"><span class="rule-number">01</span><b>READ THE FORECAST</b><p>The Beacon is worth <strong>2 Chart</strong>. The Veil closes one sector to Sweep. A matching Resonance suit gives <strong>+1 influence</strong> in that sector.</p><div class="rule-mini">✦ BEACON ×2 <span>·</span> ▧ VEIL</div></article><article class="rule-panel"><span class="rule-number">02</span><b>PICK A MODE</b><p><strong>Focus:</strong> card value <strong>+1 Precision</strong> into one sector, including the Veil. <strong>Sweep:</strong> split the value across two open sectors.</p><div class="rule-mini">FOCUS +1 <span>VS</span> SWEEP 2</div></article><article class="rule-panel"><span class="rule-number">03</span><b>CLAIM THE MAP</b><p>Orin’s hand is visible, this round’s lock is hidden. Lead in Chart to win; an uncatchable lead ends it early. After the <strong>${(DIFFICULTIES[ui.difficulty] ?? DIFFICULTIES.standard).rounds} rounds</strong>, tied Chart is broken by sector count, then Sudden Signal.</p><div class="rule-mini">MOST CHART WINS</div></article></div>
+      <div class="rule-panels"><article class="rule-panel"><span class="rule-number">01</span><b>READ THE FORECAST</b><p>The Beacon is worth <strong>2 Chart</strong>. The Veil closes one sector to Sweep. A matching Resonance suit gives <strong>+1 influence</strong> in that sector.</p><div class="rule-mini">✦ BEACON ×2 <span>·</span> ▧ VEIL</div></article><article class="rule-panel"><span class="rule-number">02</span><b>PICK A MODE</b><p><strong>Focus:</strong> card value <strong>+1 Precision</strong> into one sector, including the Veil. <strong>Sweep:</strong> split the value across two open sectors.</p><div class="rule-mini">FOCUS +1 <span>VS</span> SWEEP 2</div></article><article class="rule-panel"><span class="rule-number">03</span><b>CLAIM THE MAP</b><p>Orin’s hand is visible, this round’s lock is hidden. Lead in Chart to win; an uncatchable lead ends it early. After the <strong>${(DIFFICULTIES[ui.difficulty] ?? DIFFICULTIES.standard).rounds} round</strong>, tied Chart is broken by sector count, then Sudden Signal.</p><div class="rule-mini">MOST CHART WINS</div></article></div>
       <div class="modal-bottom"><button class="text-button" type="button" data-action="show-onboarding" ${focusKey('replay-onboarding')}>REPLAY GUIDE</button><span>KEYBOARD: 1–5 CARD · F/S MODE · ENTER LOCK · H HELP</span><button class="action-button action-button--primary" type="button" data-action="close-modal" ${focusKey('close-modal-primary')}>GOT IT <span aria-hidden="true">→</span></button></div>
     </section></div>`;
   }

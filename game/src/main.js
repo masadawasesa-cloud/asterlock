@@ -30,6 +30,7 @@ const ui = {
   reducedMotion: readSetting('reducedMotion', false),
   onboardingSeen: readSetting('onboardingSeen', false),
   forecastHelp: false,
+  forecastTransition: null,
   modal: null,
 };
 sound.setEnabled(ui.soundEnabled);
@@ -41,6 +42,10 @@ let focusAfterModal = null;
 
 function announce(text) {
   if (announcement) announcement.textContent = text;
+}
+
+function reducedMotionActive() {
+  return ui.reducedMotion || Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
 
 function focusElement(key) {
@@ -116,6 +121,7 @@ function startGame(seed = makeSeed()) {
   screen = 'game';
   ui.modal = ui.onboardingSeen ? null : 'onboarding';
   ui.forecastHelp = false;
+  ui.forecastTransition = null;
   render({ restoreFocus: false });
   announce(ui.modal === 'onboarding'
     ? 'Three-step guide. Pick a card, compare Focus with Sweep, then outscore your rival by the round limit.'
@@ -226,13 +232,30 @@ function commitAction() {
       const next = app.querySelector('[data-focus-key="advance-round"]');
       (next || app.querySelector('[data-focus-key="restart"]'))?.focus({ preventScroll: true });
     });
-  }, ui.reducedMotion ? 80 : 660);
+  }, reducedMotionActive() ? 80 : 880);
 }
 
 function advanceRound() {
   if (!game) return;
   const before = game.phase;
+  const previousForecast = game.forecast;
   advanceAfterResolution(game);
+  const beaconMoved = previousForecast?.beacon !== game.forecast?.beacon;
+  const veilMoved = previousForecast?.veil !== game.forecast?.veil;
+  if (game.phase === 'planning' && (beaconMoved || veilMoved)) {
+    const transition = {
+      fromBeacon: previousForecast?.beacon ?? null,
+      toBeacon: game.forecast?.beacon ?? null,
+      fromVeil: previousForecast?.veil ?? null,
+      toVeil: game.forecast?.veil ?? null,
+    };
+    ui.forecastTransition = transition;
+    window.setTimeout(() => {
+      if (ui.forecastTransition === transition) ui.forecastTransition = null;
+    }, reducedMotionActive() ? 80 : 940);
+  } else {
+    ui.forecastTransition = null;
+  }
   render({ restoreFocus: false });
   if (game.phase === 'planning' && game.sudden && before === 'sudden-ready') {
     announce('Sudden Signal. Focus on the Beacon is mandatory; card value, one Precision, and Resonance set influence. Highest influence wins three Chart.');
@@ -260,11 +283,16 @@ function handleAction(button) {
       screen = 'title';
       game = null;
       ui.modal = null;
+      ui.forecastTransition = null;
+      ui.forecastHelp = false;
       render({ restoreFocus: false });
       announce('Back to title Asterlock.');
       break;
     case 'show-rules':
       openModal('rules');
+      break;
+    case 'show-history':
+      openModal('history');
       break;
     case 'show-onboarding':
       ui.modal = null;
@@ -383,6 +411,7 @@ function onKeyDown(event) {
   const key = event.key.toLowerCase();
   if (key === 'm') { event.preventDefault(); toggleSound(); return; }
   if (key === 'h') { event.preventDefault(); openModal('rules'); return; }
+  if (key === 'l' && screen === 'game' && game) { event.preventDefault(); openModal('history'); return; }
 
   if (screen === 'title') {
     if (event.key === 'Enter' && (event.target === document.body || event.target === app)) {

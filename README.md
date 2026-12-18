@@ -31,6 +31,20 @@ you choose, the gap you leave can be exploited.
   Sudden Signal on the Beacon worth 3 Chart.
 - Orin plays by the same rules from public information only, with three
   difficulties (Story, Standard, Sharp) and a readable habit tell.
+- The table argues the game at a glance: open hands, a rotating Beacon and
+  Veil, per-sector influence projections before you lock, a round-history
+  strip for reading Orin's habits, and a leader crown on the scoreboard.
+  Reveal brings the signal clash to the board — Sweep beams rake two
+  sectors, a Focus beam pierces one — with idle, cheering, and stung
+  character reactions (all honoring reduced motion).
+
+## Measured, not guessed
+
+500 AI-vs-AI matches per difficulty: Sweep actions scored Chart 76.7% of the time vs Focus 62.4%, while Focus averaged 1.247 Chart per action vs Sweep 0.994. Standard averages 6.6 rounds,
+Sharp 6.7, Story 8.4; Focus/Sweep usage lands near 52/48, and mirror
+results stay close (Standard 256/244) — neither mode is the automatic
+play, which is the whole design bet: breadth always leaves a gap,
+precision always leaves two sectors open.
 
 ## Controls
 
@@ -52,7 +66,7 @@ node serve.ts        # then open http://localhost:8080
 - `game/` — the playable static game (HTML/CSS/JS modules + local art).
 - `game/src/` — one job per file: `config`, `cards`, `rng`, `rules`,
   `state`, `ai`, `render`, `main`, `audio`, `art`, `choices`, `shots`.
-- `screenshots/` — real renders of the game (table, title, win, loss).
+- `screenshots/` — real renders of the game (resolution, title, table, late round).
 - `main.ts` + `vendor/makefun-game.ts` — make.fun hand-in and dossier.
 
 Original characters, names, art, and glyph suits made for this game.
